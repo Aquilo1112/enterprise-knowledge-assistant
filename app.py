@@ -22,7 +22,7 @@ from transformers import (
 
 # 普通知识库问答与政策查询共用同一检索阈值
 # 注意：L2 Distance 是当前模型与 Chroma 配置下的经验过滤值，不是置信度。
-RETRIEVAL_DISTANCE_THRESHOLD = 11.0
+RETRIEVAL_DISTANCE_THRESHOLD = 14.0
 # 提前加载环境变量
 load_dotenv()
 
