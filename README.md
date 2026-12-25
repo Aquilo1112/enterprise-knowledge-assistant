@@ -2,6 +2,8 @@
 
 基于 RAG（Retrieval-Augmented Generation）的企业内部知识库问答系统，帮助员工快速查询企业文档和政策信息，减少人工查找文档的时间，并通过检索过滤和后端拒答机制降低大语言模型的幻觉风险。
 
+> 相关文档：[产品需求文档（PRD）](prd.md) · [RAG 检索与问答评估报告](RAG_Evaluation_Report.md)
+
 ## 1. 项目背景
 
 在企业日常工作中，员工经常需要查询差旅报销、员工福利、内部活动规则等信息。这些信息通常分散在不同的 PDF、Word 文档中。
@@ -47,27 +49,28 @@
 
 ```mermaid
 flowchart TD
-    A[管理员上传 PDF / Word] --> B[文档解析]
-    B --> C[文本切分 Chunking]
-    C --> D[Embedding 模型]
-    D --> E[(ChromaDB)]
+    subgraph Build["知识库构建（管理员）"]
+        A["管理员上传 PDF / Word"] --> B["文档解析"]
+        B --> C["文本切分 Chunking"]
+        C --> D["Embedding 模型"]
+        D --> E[("ChromaDB")]
+    end
 
-    F[员工输入问题] --> G[问题向量化]
-    G --> H[Vector Search]
-    F --> I[BM25 Search]
-
-    E --> H
-    H --> J[RRF 混合检索]
-    I --> J
-    J --> K[Reranker 重排序]
-    K --> L[后端距离阈值过滤]
-
-    L --> M{是否通过过滤}
-    M -->|是| N[LLM 生成答案]
-    M -->|否| O[直接拒答]
-
-    N --> P[答案与文档来源展示]
-    O --> Q[展示拒答信息]
+    subgraph Query["知识问答（员工）"]
+        F["员工输入问题"] --> G["问题向量化"]
+        F --> I["BM25 Search"]
+        E --> H["Vector Search"]
+        G --> H
+        H --> J["RRF 混合检索"]
+        I --> J
+        J --> K["Reranker 重排序"]
+        K --> L["后端距离阈值过滤"]
+        L --> M{"是否通过过滤"}
+        M -->|"是"| N["LLM 生成答案"]
+        M -->|"否"| O["后端直接拒答"]
+        N --> P["答案与文档来源展示"]
+        O --> Q["展示拒答信息"]
+    end
 ```
 
 ## 4. 技术栈
@@ -96,13 +99,18 @@ flowchart TD
 2. **BM25 Search：** 根据关键词匹配检索 Top 20 候选文本。
 3. **RRF Fusion：** 融合两种检索结果，生成统一候选列表。
 4. **Reranker：** 使用 BAAI/bge-reranker-base 对候选文本重新排序，保留 Top 5。
-5. **Backend Filtering：** 根据向量距离阈值过滤候选内容。
+5. **Backend Filtering：** 对 Reranker Top 5 中的候选片段，进一步检查其向量 L2 Distance 是否不超过设定阈值。
 6. **LLM Generation：** 只有通过后端过滤的内容才会进入 LLM 上下文。
 7. **Source Display：** 展示答案对应的文档来源。
 
-**重要设计：** 系统不只依赖 Prompt 要求模型不要产生幻觉，而是在后端设置检索过滤条件。当没有符合条件的检索内容时，直接返回拒答结果。
+**重要设计：** 系统不只依赖 Prompt 要求模型不要产生幻觉，而是在后端设置检索过滤条件。当没有符合条件的检索内容时，直接返回拒答结果（不调用 LLM，也不展示来源）。
 
-当前 L2 Distance 阈值设置为 11.0。该值是当前模型和检索配置下的经验参数，不代表模型置信度，也不是通用准确率标准。
+当前代码与实验配置中的 L2 Distance 阈值为 **14.0**（由初始经验值 11.0 调整而来，调整依据见 [RAG_Evaluation_Report.md](RAG_Evaluation_Report.md)）。该值仍是当前模型与测试集下的经验参数，尚未通过大规模实验确定为最优值，不代表模型置信度，也不是通用准确率标准。
+
+### 检索评估
+
+- **评估报告与范围：** 详见 [RAG_Evaluation_Report.md](RAG_Evaluation_Report.md)。目前已完成 30 道测试题（26 道有答案、4 道无答案）的初步检索与拒答测试；测试集规模、Ground Truth 标注粒度（页码/文件级）以及生成质量指标（如 Faithfulness、Answer Relevance）仍有局限，评估结果不代表生产环境的整体准确率。
+- **复现评估脚本：** 先在应用中登录管理员账号并上传评估所用的 4 份政策文档，确保本地 `chroma_db/` 已建立对应知识库，然后在项目根目录运行 `python evaluate_retrieval.py`。测试问题与标注定义位于 `evaluation_dataset.py`（`evaluate_retrieval.py` 评估检索结果，不替代对 Streamlit 应用最终回答与拒答表现的人工核对）。
 
 ## 6. 本地运行
 
@@ -143,15 +151,26 @@ streamlit run app.py
 
 ## 7. 项目目录
 
+GitHub 仓库包含的受版本控制文件如下：
+
 ```text
 enterprise-knowledge-assistant/
-│
-├── app.py              # Streamlit 主程序
-├── .env                # 环境变量（不上传 GitHub）
-├── .gitignore          # Git 忽略配置
-├── requirements.txt    # 项目依赖
-└── chroma_db/          # ChromaDB 本地数据（不上传 GitHub）
+├── app.py                     # Streamlit 主程序（登录权限、文档管理、混合检索问答、拒答与 AI Skills）
+├── prd.md                     # 产品需求文档（PRD）
+├── RAG_Evaluation_Report.md   # RAG 检索与问答评估报告
+├── evaluate_retrieval.py      # 检索效果评估脚本（对比 Vector / BM25 / Hybrid / Hybrid+Reranker）
+├── evaluation_dataset.py      # 评估测试问题集与 Ground Truth 标注
+├── requirements.txt           # Python 依赖及版本
+├── README.md                  # 项目说明文档
+└── .gitignore                 # Git 忽略配置
 ```
+
+以下文件或目录仅存在于本地运行环境，已加入 `.gitignore`，不会上传到 GitHub：
+
+- `.env`：API Key 与管理员/员工登录账号配置。
+- `chroma_db/`：ChromaDB 本地向量库数据（首次通过应用上传文档后生成）。
+- `.venv/`、`__pycache__/`：Python 虚拟环境与缓存。
+- `app_old.py`、`test_*.py`：早期版本备份与本地临时调试脚本。
 
 ## 8. 当前项目限制
 
@@ -159,12 +178,12 @@ enterprise-knowledge-assistant/
 - PDF 目前主要提取文本内容，暂不支持扫描件 OCR。
 - Word 目前支持普通段落和表格，不保证提取图片及复杂嵌套对象中的文字。
 - 历史问答保存在当前 Streamlit 会话中，不是跨会话持久化记录。
-- 当前检索阈值属于经验配置，仍需要通过更系统的测试集进行评估。
+- 当前检索阈值（14.0）属于经验配置，且测试集规模与 Ground Truth 标注粒度有限，仍需通过更大规模、更细粒度的测试集验证。
 - 当前版本主要用于项目演示和功能验证，不应直接作为生产环境中的企业政策决策系统。
 
 ## 9. 后续优化方向
 
-- 建立标准化 RAG 测试集，评估 Recall@K、检索准确性和拒答表现。
+- 扩充标准化 RAG 测试集（在现有 30 题初步测试集基础上扩充），细化 Chunk 级 Ground Truth，补充生成质量指标（Faithfulness、Answer Relevance）与更充分的无答案拒答测试。
 - 优化 Chunking 策略和检索阈值。
 - 增加 Excel 文档解析能力。
 - 增加 OCR，支持扫描版 PDF。
